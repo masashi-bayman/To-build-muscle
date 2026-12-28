@@ -182,18 +182,27 @@ function saveLocal(){
 }
 function setStatus(t){ document.getElementById("status").textContent=t; }
 
-async function push(s){
-  const r = await fetch(API+"/"+s, {method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(days[s])});
+async function push(s, body){
+  const r = await fetch(API+"/"+s, {method:"PUT", headers:{"Content-Type":"application/json"}, body});
   if(r.status===403) return false;  // 保存できる期間外の日付。送信をあきらめる（端末には残る）
   if(!r.ok) throw new Error("HTTP "+r.status);
   return true;
 }
-async function flush(){
+// 送信は1本ずつ（古い内容が後から届いて上書きしないように）。送信中に頼まれたら、終わってからもう一度送る
+let flushing=null, again=false;
+function flush(){
+  again=true;
+  if(!flushing) flushing=(async()=>{ try{ while(again){ again=false; await flushOnce(); } } finally{ flushing=null; } })();
+  return flushing;
+}
+async function flushOnce(){
   let skipped=null;
   for(const s of [...dirty]){
-    try{ if(!await push(s)) skipped=s; dirty.delete(s); }catch(e){ saveLocal(); setStatus("サーバーに届きませんでした。端末に保存済みで、次回自動で送ります"); return; }
+    const body=JSON.stringify(days[s]);
+    // 送っている間に書き足されていたら、未送信のまま残す
+    try{ if(!await push(s,body)) skipped=s; if(JSON.stringify(days[s])===body) dirty.delete(s); }catch(e){ saveLocal(); setStatus("サーバーに届きませんでした。端末に保存済みで、次回自動で送ります"); return; }
   }
-  saveLocal(); setStatus(skipped? skipped+" は保存期間外のため端末にだけ保存しました" : "保存しました");
+  saveLocal(); setStatus(dirty.size? "保存中…" : skipped? skipped+" は保存期間外のため端末にだけ保存しました" : "保存しました");
 }
 function save(s){
   dirty.add(s); saveLocal(); setStatus("保存中…");
